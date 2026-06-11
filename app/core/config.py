@@ -44,6 +44,15 @@ class AppSettings(BaseModel):
         default_factory=dict,
         description="MCP stdio server 配置，来自 MCP_SERVERS_JSON",
     )
+    tool_workspace_root: str = Field(default=".", description="本地工具允许访问的工作目录根路径")
+    enable_write_tools: bool = Field(default=False, description="是否启用写文件工具")
+    enable_command_tools: bool = Field(default=False, description="是否启用命令执行工具")
+    enable_dependency_tools: bool = Field(default=False, description="是否启用依赖安装工具")
+    enable_browser_tools: bool = Field(default=False, description="是否启用 URL 抓取/浏览器类工具")
+    allowed_commands: List[str] = Field(
+        default_factory=lambda: ["python", "pip", "uvicorn", "rg"],
+        description="run_command/start_service 允许执行的命令名白名单",
+    )
 
 
 @lru_cache(maxsize=1)
@@ -79,4 +88,14 @@ def get_settings() -> AppSettings:
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
         request_log_path=os.getenv("REQUEST_LOG_PATH", "logs/requests.jsonl"),
         mcp_servers=mcp_servers,
+        tool_workspace_root=os.getenv("TOOL_WORKSPACE_ROOT", "."),
+        enable_write_tools=os.getenv("ENABLE_WRITE_TOOLS", "false").lower() == "true",
+        enable_command_tools=os.getenv("ENABLE_COMMAND_TOOLS", "false").lower() == "true",
+        enable_dependency_tools=os.getenv("ENABLE_DEPENDENCY_TOOLS", "false").lower() == "true",
+        enable_browser_tools=os.getenv("ENABLE_BROWSER_TOOLS", "false").lower() == "true",
+        allowed_commands=[
+            item.strip()
+            for item in os.getenv("ALLOWED_COMMANDS", "python,pip,uvicorn,rg").split(",")
+            if item.strip()
+        ],
     )

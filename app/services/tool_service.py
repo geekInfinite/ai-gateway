@@ -34,6 +34,7 @@ from app.schemas import (
     ToolListResponse,
     WeatherResponse,
 )
+from app.tools.local_agent_tools import LOCAL_AGENT_TOOL_SPECS
 from app.tools.mcp_stdio import MCPServerConfig, MCPStdioClient
 from llm_client import LLMClient
 
@@ -101,6 +102,14 @@ INTERNAL_TOOLS: dict[str, InternalTool] = {
         handler=_weather_tool_handler,
     )
 }
+
+for tool_name, spec in LOCAL_AGENT_TOOL_SPECS.items():
+    INTERNAL_TOOLS[tool_name] = InternalTool(
+        name=tool_name,
+        description=str(spec["description"]),
+        parameters=dict(spec["parameters"]),
+        handler=spec["handler"],
+    )
 
 
 def get_mcp_server_configs() -> dict[str, MCPServerConfig]:

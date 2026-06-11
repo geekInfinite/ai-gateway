@@ -208,6 +208,114 @@ MCP
   是外部工具服务协议，AI Gateway 作为 MCP client 去发现和调用 MCP server 的工具。
 ```
 
+## 8. 本地 Agent 工具箱
+
+当前还内置了一组更接近 Claude Code / Codex 的本地工具：
+
+```text
+read_file          读文件
+write_file         写文件，默认关闭
+search_code        搜索代码
+run_command        运行命令，默认关闭
+install_dependency 安装依赖，默认关闭
+image_info         查看图片信息
+start_service      启动服务，默认关闭
+browser_fetch      抓取 URL 文本，默认关闭
+```
+
+安全边界：
+
+```text
+TOOL_WORKSPACE_ROOT=.
+```
+
+表示文件读写只能发生在当前项目目录内。
+
+启用高风险工具：
+
+```text
+ENABLE_WRITE_TOOLS=true
+ENABLE_COMMAND_TOOLS=true
+ENABLE_DEPENDENCY_TOOLS=true
+ENABLE_BROWSER_TOOLS=true
+ALLOWED_COMMANDS=python,pip,uvicorn,rg
+```
+
+建议学习时按需打开，不要一次全开。
+
+直接调用读文件：
+
+```json
+{
+  "name": "read_file",
+  "arguments": {
+    "path": "app/main.py"
+  }
+}
+```
+
+搜索代码：
+
+```json
+{
+  "name": "search_code",
+  "arguments": {
+    "pattern": "chat_with_tools",
+    "path": "app",
+    "max_results": 20
+  }
+}
+```
+
+运行命令：
+
+```json
+{
+  "name": "run_command",
+  "arguments": {
+    "cmd": ["python", "-m", "compileall", "app"],
+    "cwd": ".",
+    "timeout_seconds": 20
+  }
+}
+```
+
+查看图片：
+
+```json
+{
+  "name": "image_info",
+  "arguments": {
+    "path": "assets/demo.png",
+    "include_base64": false
+  }
+}
+```
+
+启动服务：
+
+```json
+{
+  "name": "start_service",
+  "arguments": {
+    "cmd": ["python", "-m", "uvicorn", "app.main:app", "--port", "8010"],
+    "cwd": "."
+  }
+}
+```
+
+抓取 URL：
+
+```json
+{
+  "name": "browser_fetch",
+  "arguments": {
+    "url": "https://example.com",
+    "timeout_seconds": 10
+  }
+}
+```
+
 结构化抽取示例：
 
 ```json
