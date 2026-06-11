@@ -1,0 +1,162 @@
+"""
+FastAPI / service 层共用的数据模型。
+
+这一阶段我们先把“结构化抽取”相关的模型放在这里。
+
+学习重点：
+1. Pydantic 模型可以同时服务两个方向：
+   - 对外：校验 API 请求和响应数据。
+   - 对内：把模型返回的 JSON 再校验一遍，防止脏数据进入程序。
+2. JSON Schema 可以从 Pydantic 模型自动生成。
+   也就是说，我们只需要维护一份 Python 类型定义，就能得到：
+   - 程序侧校验规则。
+   - 发给大模型看的结构约束。
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+
+ProviderName = Literal["openai", "deepseek", "qwen", "custom"]
+MessageRole = Literal["system", "user", "assistant"]
+
+
+class HealthResponse(BaseModel):
+    """健康检查响应。"""
+
+    status: str = Field(..., description="服务状态")
+    app_name: str = Field(..., description="应用名称")
+    version: str = Field(..., description="应用版本")
+    environment: str = Field(..., description="运行环境")
+    timestamp: datetime = Field(..., description="服务端当前 UTC 时间")
+
+
+class ChatMessage(BaseModel):
+    """一条历史对话消息。
+
+    history 使用这个模型，而不是裸 dict，是为了让 API 调用方不能随意传入奇怪结构。
+    """
+
+    role: MessageRole = Field(..., description="消息角色")
+    content: str = Field(..., min_length=1, description="消息内容")
+
+
+class ChatRequest(BaseModel):
+    """普通对话和流式对话共用的请求体。"""
+
+    message: str = Field(..., min_length=1, description="当前用户输入")
+    system_prompt: Optional[str] = Field(
+        default=None,
+        description="系统提示词，用于控制助手身份、规则和输出风格",
+    )
+    history: List[ChatMessage] = Field(
+        default_factory=list,
+        description="历史对话，按 user/assistant 顺序传入",
+    )
+    provider: ProviderName = Field(default="qwen", description="模型供应商")
+    model: Optional[str] = Field(default=None, description="模型名；为空时使用 provider 默认模型")
+    temperature: float = Field(
+        default=0.7,
+        ge=0.0,
+        le=2.0,
+        description="随机性；普通聊天可用 0.7，严谨任务建议降低",
+    )
+    max_tokens: Optional[int] = Field(
+        default=None,
+        gt=0,
+        description="限制模型最大输出 token 数",
+    )
+    timeout: float = Field(
+        default=60.0,
+        gt=0,
+        description="单次模型请求超时时间，单位秒",
+    )
+
+
+class ChatResponse(BaseModel):
+    """普通对话响应。"""
+
+    answer: str = Field(..., description="模型完整回复")
+    provider: ProviderName = Field(..., description="本次使用的模型供应商")
+    model: str = Field(..., description="本次使用的模型名称")
+
+
+class ExtractRequest(BaseModel):
+    """结构化抽取接口的请求体。
+
+    示例：
+        {
+          "text": "张三，28岁，电话13800000000，想咨询AI课程",
+          "schema_name": "lead",
+          "provider": "qwen",
+          "model": "qwen-plus"
+        }
+
+    注意：
+    - schema_name 决定“要抽取成什么结构”。
+    - provider / model 允许调用方临时切换模型，方便你做模型对比实验。
+    """
+
+    text: str = Field(..., min_length=1, description="需要被抽取信息的原始文本")
+    schema_name: str = Field(
+        default="lead",
+        description="抽取结构名称。当前示例内置 lead，可继续扩展 resume/order 等",
+    )
+    provider: ProviderName = Field(default="qwen", description="模型供应商")
+    model: Optional[str] = Field(default=None, description="模型名；为空时使用 provider 默认模型")
+    temperature: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=2.0,
+        description="抽取任务建议使用 0，让输出尽可能稳定",
+    )
+
+
+class LeadExtraction(BaseModel):
+    """销售线索抽取结果。
+
+    这个模型既是“目标 JSON 格式”，也是“程序侧校验规则”。
+
+    大模型最终应该返回类似：
+        {
+          "name": "张三",
+          "age": 28,
+          "phone": "13800000000",
+          "intent": "咨询AI课程"
+        }
+
+    字段设计建议：
+    - 能确定的字段给具体类型，例如 age: Optional[int]。
+    - 不一定出现的字段使用 Optional。
+    - description 尽量写清楚，因为它会进入 JSON Schema，帮助模型理解字段含义。
+    """
+
+    # extra="forbid" 表示不允许模型额外返回未定义字段。
+    # 例如模型如果返回 {"name": "张三", "foo": "bar"}，Pydantic 会报错。
+    # 这就是程序侧兜底的一部分：字段必须在我们定义的业务边界内。
+    model_config = ConfigDict(extra="forbid")
+
+    # 这里使用 Optional[str]，但不设置 default=None。
+    # 含义是：字段必须出现，但值可以是 null。
+    # 这比“字段可省略”更适合结构化抽取，因为调用方能拿到稳定字段集合。
+    name: Optional[str] = Field(..., description="客户姓名；文本中没有则为 null")
+    age: Optional[int] = Field(..., ge=0, le=130, description="客户年龄；文本中没有则为 null")
+    phone: Optional[str] = Field(..., description="客户手机号或电话号码；文本中没有则为 null")
+    intent: Optional[str] = Field(..., description="客户意图，例如咨询课程、购买产品、售后反馈")
+
+
+class ExtractResponse(BaseModel):
+    """结构化抽取接口的响应体。
+
+    data 使用 Dict[str, Any]，是为了让 /extract 将来支持不同 schema。
+    例如 schema_name=lead 时 data 是 LeadExtraction；
+    schema_name=resume 时 data 可以是 ResumeExtraction。
+    """
+
+    schema_name: str = Field(..., description="本次使用的抽取结构名称")
+    data: Dict[str, Any] = Field(..., description="通过 Pydantic 校验后的结构化数据")
+    raw_json: str = Field(..., description="模型原始返回文本，便于学习和调试")

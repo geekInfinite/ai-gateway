@@ -1,0 +1,57 @@
+"""
+Application configuration.
+
+这个模块只负责“应用自身配置”，例如服务名称、版本、API 前缀。
+模型 API Key 仍然由 `llm_client.py` 按 provider 从环境变量读取。
+
+为什么要单独放 config？
+- 后续你会加入日志、限流、数据库、鉴权等配置。
+- 配置集中管理后，代码里不会散落大量 os.getenv。
+- 测试环境、开发环境、生产环境可以更容易切换。
+"""
+
+from __future__ import annotations
+
+import os
+from functools import lru_cache
+
+from dotenv import load_dotenv
+from pydantic import BaseModel, Field
+
+
+class AppSettings(BaseModel):
+    """应用级配置。
+
+    这里使用 Pydantic BaseModel，是为了让配置字段有明确类型和默认值。
+    暂时不引入 pydantic-settings，避免学习阶段增加额外复杂度。
+    """
+
+    app_name: str = Field(default="AI Gateway", description="服务名称")
+    app_version: str = Field(default="0.1.0", description="服务版本")
+    environment: str = Field(default="dev", description="运行环境，例如 dev/test/prod")
+    api_prefix: str = Field(default="/api/v1", description="统一 API 前缀")
+    docs_url: str = Field(default="/docs", description="Swagger 文档地址")
+    redoc_url: str = Field(default="/redoc", description="ReDoc 文档地址")
+
+
+@lru_cache(maxsize=1)
+def get_settings() -> AppSettings:
+    """读取应用配置。
+
+    load_dotenv 会把项目根目录下的 .env 加载到环境变量中。
+    这样 FastAPI 启动后，LLMClient 就能通过 os.getenv 读到 API Key。
+
+    lru_cache 的作用：
+    - 配置只读取一次，避免每次请求都重复解析环境变量。
+    - 后续测试时也可以通过清缓存来切换配置。
+    """
+
+    load_dotenv()
+    return AppSettings(
+        app_name=os.getenv("APP_NAME", "AI Gateway"),
+        app_version=os.getenv("APP_VERSION", "0.1.0"),
+        environment=os.getenv("APP_ENV", "dev"),
+        api_prefix=os.getenv("API_PREFIX", "/api/v1"),
+        docs_url=os.getenv("DOCS_URL", "/docs"),
+        redoc_url=os.getenv("REDOC_URL", "/redoc"),
+    )
