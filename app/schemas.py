@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 ProviderName = Literal["openai", "deepseek", "qwen", "custom"]
 MessageRole = Literal["system", "user", "assistant"]
+ToolSource = Literal["internal", "mcp"]
 
 
 class HealthResponse(BaseModel):
@@ -96,6 +97,41 @@ class ToolCallStep(BaseModel):
     tool_name: str = Field(..., description="工具名称")
     arguments: Dict[str, Any] = Field(..., description="模型生成的工具参数")
     result: Dict[str, Any] = Field(..., description="后端真实执行工具后的结果")
+
+
+class ToolDefinitionResponse(BaseModel):
+    """返回给 API 调用方看的工具定义。"""
+
+    name: str = Field(..., description="提供给模型调用的工具名")
+    description: str = Field(..., description="工具说明")
+    source: ToolSource = Field(..., description="工具来源：internal 或 mcp")
+    parameters: Dict[str, Any] = Field(..., description="工具参数 JSON Schema")
+
+
+class ToolListResponse(BaseModel):
+    """工具列表响应。"""
+
+    items: List[ToolDefinitionResponse] = Field(default_factory=list, description="当前可用工具")
+
+
+class ToolCallRequest(BaseModel):
+    """通用工具调用请求。
+
+    这个接口绕过模型，直接调用工具，适合调试：
+    - 先确认工具本身能工作。
+    - 再交给模型通过 function calling 自动选择。
+    """
+
+    name: str = Field(..., description="工具名，例如 weather_or_mock")
+    arguments: Dict[str, Any] = Field(default_factory=dict, description="工具参数")
+
+
+class ToolCallResponse(BaseModel):
+    """通用工具调用响应。"""
+
+    name: str = Field(..., description="工具名")
+    source: ToolSource = Field(..., description="工具来源")
+    result: Dict[str, Any] = Field(..., description="工具执行结果")
 
 
 class ChatWithToolsResponse(ChatResponse):

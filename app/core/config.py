@@ -13,8 +13,9 @@ Application configuration.
 from __future__ import annotations
 
 import os
+import json
 from functools import lru_cache
-from typing import List
+from typing import Any, Dict, List
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -39,6 +40,10 @@ class AppSettings(BaseModel):
     )
     rate_limit_per_minute: int = Field(default=60, description="每个调用方每分钟最多请求次数")
     request_log_path: str = Field(default="logs/requests.jsonl", description="模型请求日志文件")
+    mcp_servers: Dict[str, Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="MCP stdio server 配置，来自 MCP_SERVERS_JSON",
+    )
 
 
 @lru_cache(maxsize=1)
@@ -54,6 +59,11 @@ def get_settings() -> AppSettings:
     """
 
     load_dotenv()
+    try:
+        mcp_servers = json.loads(os.getenv("MCP_SERVERS_JSON", "{}"))
+    except json.JSONDecodeError:
+        mcp_servers = {}
+
     return AppSettings(
         app_name=os.getenv("APP_NAME", "AI Gateway"),
         app_version=os.getenv("APP_VERSION", "0.1.0"),
@@ -68,4 +78,5 @@ def get_settings() -> AppSettings:
         ],
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
         request_log_path=os.getenv("REQUEST_LOG_PATH", "logs/requests.jsonl"),
+        mcp_servers=mcp_servers,
     )

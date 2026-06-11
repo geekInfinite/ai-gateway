@@ -16,15 +16,39 @@ from __future__ import annotations
 
 import json
 import time
-from typing import Any, Dict, List
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, List
 
 from fastapi import status
 
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.request_logger import log_model_request
 from app.llm.pricing import TokenUsage, messages_to_text, usage_from_openai_response
-from app.schemas import ChatRequest, ChatWithToolsResponse, ToolCallStep, WeatherResponse
+from app.schemas import (
+    ChatRequest,
+    ChatWithToolsResponse,
+    ToolCallResponse,
+    ToolCallStep,
+    ToolDefinitionResponse,
+    ToolListResponse,
+    WeatherResponse,
+)
+from app.tools.mcp_stdio import MCPServerConfig, MCPStdioClient
 from llm_client import LLMClient
+
+
+@dataclass(frozen=True)
+class InternalTool:
+    """内部 Python 工具定义。
+
+    内部工具是你自己写在后端里的函数，执行路径最短，也最好控制权限。
+    """
+
+    name: str
+    description: str
+    parameters: Dict[str, Any]
+    handler: Callable[[Dict[str, Any]], Dict[str, Any]]
 
 
 def weather_or_mock(city: str) -> WeatherResponse:
@@ -52,6 +76,129 @@ def weather_or_mock(city: str) -> WeatherResponse:
     )
 
 
+def _weather_tool_handler(arguments: Dict[str, Any]) -> Dict[str, Any]:
+    """weather_or_mock 的工具执行适配器。"""
+
+    city = str(arguments.get("city", ""))
+    return weather_or_mock(city).model_dump()
+
+
+INTERNAL_TOOLS: dict[str, InternalTool] = {
+    "weather_or_mock": InternalTool(
+        name="weather_or_mock",
+        description="查询指定城市的天气。当前返回 mock 数据，用于演示内部 function calling。",
+        parameters={
+            "type": "object",
+            "properties": {
+                "city": {
+                    "type": "string",
+                    "description": "城市名称，例如杭州、北京、上海",
+                }
+            },
+            "required": ["city"],
+            "additionalProperties": False,
+        },
+        handler=_weather_tool_handler,
+    )
+}
+
+
+def get_mcp_server_configs() -> dict[str, MCPServerConfig]:
+    """读取 MCP server 配置。
+
+    当前支持 stdio MCP server，配置来自 .env 中的 MCP_SERVERS_JSON。
+
+    示例：
+        MCP_SERVERS_JSON={
+          "demo": {
+            "command": "python",
+            "args": ["examples/mcp_weather_server.py"],
+            "env": {}
+          }
+        }
+    """
+
+    configs: dict[str, MCPServerConfig] = {}
+    for name, raw_config in get_settings().mcp_servers.items():
+        command = str(raw_config.get("command", "")).strip()
+        if not command:
+            continue
+        args = [str(item) for item in raw_config.get("args", [])]
+        env = {str(k): str(v) for k, v in raw_config.get("env", {}).items()}
+        configs[name] = MCPServerConfig(
+            name=name,
+            command=command,
+            args=args,
+            env=env,
+        )
+    return configs
+
+
+def make_mcp_tool_name(server_name: str, tool_name: str) -> str:
+    """把 MCP 工具名映射成模型侧唯一名称。
+
+    这样可以避免不同 MCP server 里都叫 search/read_file 时发生冲突。
+    """
+
+    safe_server = server_name.replace(" ", "_")
+    safe_tool = tool_name.replace(" ", "_")
+    return f"mcp__{safe_server}__{safe_tool}"
+
+
+def parse_mcp_tool_name(model_tool_name: str) -> tuple[str, str]:
+    """从模型侧工具名解析出 MCP server 和原始 tool 名。"""
+
+    parts = model_tool_name.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp":
+        raise AppError(
+            code="invalid_mcp_tool_name",
+            message=f"非法 MCP 工具名: {model_tool_name}",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    return parts[1], parts[2]
+
+
+def list_internal_tools() -> list[ToolDefinitionResponse]:
+    """列出内部 Python 工具。"""
+
+    return [
+        ToolDefinitionResponse(
+            name=tool.name,
+            description=tool.description,
+            source="internal",
+            parameters=tool.parameters,
+        )
+        for tool in INTERNAL_TOOLS.values()
+    ]
+
+
+def list_mcp_tools() -> list[ToolDefinitionResponse]:
+    """列出所有已配置 MCP server 暴露的工具。"""
+
+    items: list[ToolDefinitionResponse] = []
+    for server_name, config in get_mcp_server_configs().items():
+        with MCPStdioClient(config) as client:
+            for tool in client.list_tools():
+                original_name = str(tool.get("name", ""))
+                if not original_name:
+                    continue
+                items.append(
+                    ToolDefinitionResponse(
+                        name=make_mcp_tool_name(server_name, original_name),
+                        description=str(tool.get("description", "")),
+                        source="mcp",
+                        parameters=dict(tool.get("inputSchema") or {"type": "object"}),
+                    )
+                )
+    return items
+
+
+def list_available_tools() -> ToolListResponse:
+    """列出当前可用工具，包括内部工具和 MCP 工具。"""
+
+    return ToolListResponse(items=[*list_internal_tools(), *list_mcp_tools()])
+
+
 def get_tool_definitions() -> list[dict[str, Any]]:
     """返回提供给模型的 tools 定义。
 
@@ -61,34 +208,47 @@ def get_tool_definitions() -> list[dict[str, Any]]:
     - parameters：工具参数结构。
     """
 
-    return [
-        {
+    definitions: list[dict[str, Any]] = []
+    for item in list_available_tools().items:
+        definitions.append(
+            {
             "type": "function",
             "function": {
-                "name": "weather_or_mock",
-                "description": "查询指定城市的天气。当前返回 mock 数据，用于演示工具调用。",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "city": {
-                            "type": "string",
-                            "description": "城市名称，例如杭州、北京、上海",
-                        }
-                    },
-                    "required": ["city"],
-                    "additionalProperties": False,
+                    "name": item.name,
+                    "description": item.description,
+                    "parameters": item.parameters,
                 },
             },
-        }
-    ]
+        )
+    return definitions
 
 
-def execute_tool(tool_name: str, arguments: Dict[str, Any]) -> Dict[str, Any]:
+def execute_tool(tool_name: str, arguments: Dict[str, Any]) -> ToolCallResponse:
     """根据模型请求执行真实后端工具。"""
 
-    if tool_name == "weather_or_mock":
-        city = str(arguments.get("city", ""))
-        return weather_or_mock(city).model_dump()
+    internal_tool = INTERNAL_TOOLS.get(tool_name)
+    if internal_tool is not None:
+        return ToolCallResponse(
+            name=tool_name,
+            source="internal",
+            result=internal_tool.handler(arguments),
+        )
+
+    if tool_name.startswith("mcp__"):
+        server_name, mcp_tool_name = parse_mcp_tool_name(tool_name)
+        config = get_mcp_server_configs().get(server_name)
+        if config is None:
+            raise AppError(
+                code="mcp_server_not_configured",
+                message=f"MCP server 未配置: {server_name}",
+                status_code=status.HTTP_400_BAD_REQUEST,
+            )
+        with MCPStdioClient(config) as client:
+            return ToolCallResponse(
+                name=tool_name,
+                source="mcp",
+                result=client.call_tool(mcp_tool_name, arguments),
+            )
 
     raise AppError(
         code="unknown_tool",
@@ -197,12 +357,12 @@ def chat_with_tools(request: ChatRequest, caller_id: str = "unknown") -> ChatWit
                 status_code=status.HTTP_400_BAD_REQUEST,
             ) from exc
 
-        result = execute_tool(tool_name, arguments)
+        tool_response = execute_tool(tool_name, arguments)
         steps.append(
             ToolCallStep(
                 tool_name=tool_name,
                 arguments=arguments,
-                result=result,
+                result=tool_response.result,
             )
         )
 
@@ -210,7 +370,7 @@ def chat_with_tools(request: ChatRequest, caller_id: str = "unknown") -> ChatWit
             {
                 "role": "tool",
                 "tool_call_id": call.id,
-                "content": json.dumps(result, ensure_ascii=False),
+                "content": json.dumps(tool_response.result, ensure_ascii=False),
             }
         )
 

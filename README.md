@@ -137,6 +137,77 @@ logs/requests.jsonl
 GET /api/v1/logs/requests?limit=20
 ```
 
+## 7. 工具调用：内部 function calling 与 MCP
+
+当前工具系统支持两种工具来源：
+
+```text
+internal
+  项目内部 Python 函数，例如 weather_or_mock。
+
+mcp
+  通过 MCP stdio server 动态发现和调用的外部工具。
+```
+
+查看当前可用工具：
+
+```text
+GET /api/v1/tools
+```
+
+直接调用内部工具：
+
+```json
+{
+  "name": "weather_or_mock",
+  "arguments": {
+    "city": "杭州"
+  }
+}
+```
+
+启用本项目自带的 MCP demo server：
+
+```text
+MCP_SERVERS_JSON={"demo":{"command":"python","args":["examples/mcp_weather_server.py"],"env":{}}}
+```
+
+重启服务后，再访问：
+
+```text
+GET /api/v1/tools
+```
+
+你会看到一个 MCP 工具：
+
+```text
+mcp__demo__mcp_weather
+```
+
+直接调用 MCP 工具：
+
+```json
+{
+  "name": "mcp__demo__mcp_weather",
+  "arguments": {
+    "city": "杭州"
+  }
+}
+```
+
+理解重点：
+
+```text
+OpenAI-style tools/function calling
+  负责让模型表达“我要调用哪个工具、参数是什么”。
+
+internal function
+  是后端自己实现的 Python 函数。
+
+MCP
+  是外部工具服务协议，AI Gateway 作为 MCP client 去发现和调用 MCP server 的工具。
+```
+
 结构化抽取示例：
 
 ```json
