@@ -79,7 +79,10 @@ http://127.0.0.1:8000/docs
 GET  /api/v1/health
 POST /api/v1/chat
 POST /api/v1/chat/stream
+POST /api/v1/chat/with-tools
 POST /api/v1/extract
+GET  /api/v1/tools/weather_or_mock
+GET  /api/v1/logs/requests
 ```
 
 普通聊天示例：
@@ -91,6 +94,47 @@ POST /api/v1/extract
   "model": "qwen-plus",
   "temperature": 0.3
 }
+```
+
+工具调用示例：
+
+```json
+{
+  "message": "杭州今天天气怎么样？",
+  "provider": "qwen",
+  "model": "qwen-plus",
+  "temperature": 0.3
+}
+```
+
+鉴权说明：
+
+开发阶段 `.env` 中 `AI_GATEWAY_API_KEYS` 为空时，接口不会强制鉴权，方便直接用 Swagger 测试。
+
+如果配置：
+
+```text
+AI_GATEWAY_API_KEYS=dev-key-1
+```
+
+则调用受保护接口时需要请求头：
+
+```text
+X-API-Key: dev-key-1
+```
+
+日志和费用估算：
+
+模型调用会写入：
+
+```text
+logs/requests.jsonl
+```
+
+也可以通过接口查看最近日志：
+
+```text
+GET /api/v1/logs/requests?limit=20
 ```
 
 结构化抽取示例：

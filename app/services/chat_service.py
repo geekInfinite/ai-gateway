@@ -13,12 +13,15 @@ service 层负责业务流程：
 from __future__ import annotations
 
 from collections.abc import Iterator
+import time
 
+from app.core.request_logger import log_model_request
+from app.llm.pricing import messages_to_text, usage_from_openai_response
 from app.schemas import ChatRequest, ChatResponse
 from llm_client import LLMClient
 
 
-def chat(request: ChatRequest) -> ChatResponse:
+def chat(request: ChatRequest, caller_id: str = "unknown") -> ChatResponse:
     """普通非流式对话。
 
     非流式接口会等待模型完整生成后一次性返回。
@@ -35,15 +38,37 @@ def chat(request: ChatRequest) -> ChatResponse:
         system_prompt=request.system_prompt,
         history=[item.model_dump() for item in request.history],
     )
-    answer = client.chat(
-        messages=messages,
-        temperature=request.temperature,
-        max_tokens=request.max_tokens,
+    started = time.perf_counter()
+    call_params = {
+        "model": request.model or client.model,
+        "messages": messages,
+        "temperature": request.temperature,
+    }
+    if request.max_tokens is not None:
+        call_params["max_tokens"] = request.max_tokens
+
+    response = client.client.chat.completions.create(**call_params)
+    answer = response.choices[0].message.content or ""
+    usage = usage_from_openai_response(
+        response,
+        fallback_prompt=messages_to_text(messages),
+        fallback_completion=answer,
+    )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    log_record = log_model_request(
+        endpoint="/chat",
+        provider=request.provider,
+        model=request.model or client.model,
+        latency_ms=latency_ms,
+        usage=usage,
+        status="success",
+        caller_id=caller_id,
     )
     return ChatResponse(
         answer=answer,
         provider=request.provider,
         model=request.model or client.model,
+        usage=log_record,
     )
 
 

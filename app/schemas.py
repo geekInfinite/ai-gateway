@@ -83,6 +83,43 @@ class ChatResponse(BaseModel):
     answer: str = Field(..., description="模型完整回复")
     provider: ProviderName = Field(..., description="本次使用的模型供应商")
     model: str = Field(..., description="本次使用的模型名称")
+    usage: Optional[Dict[str, Any]] = Field(default=None, description="token 与费用统计")
+
+
+class ToolCallStep(BaseModel):
+    """一次工具调用步骤。
+
+    用于帮助你学习 function calling 的中间过程：
+    模型决定调用什么工具、传了什么参数、工具返回了什么。
+    """
+
+    tool_name: str = Field(..., description="工具名称")
+    arguments: Dict[str, Any] = Field(..., description="模型生成的工具参数")
+    result: Dict[str, Any] = Field(..., description="后端真实执行工具后的结果")
+
+
+class ChatWithToolsResponse(ChatResponse):
+    """带工具调用的聊天响应。"""
+
+    tool_calls: List[ToolCallStep] = Field(default_factory=list, description="本轮执行过的工具调用")
+
+
+class WeatherResponse(BaseModel):
+    """天气工具响应。
+
+    当前是 mock 数据，不访问真实天气 API。
+    """
+
+    city: str = Field(..., description="城市")
+    weather: str = Field(..., description="天气状况")
+    temperature_c: int = Field(..., description="摄氏温度")
+    source: str = Field(default="mock", description="数据来源")
+
+
+class RequestLogResponse(BaseModel):
+    """请求日志查询响应。"""
+
+    items: List[Dict[str, Any]] = Field(default_factory=list, description="最近的模型请求日志")
 
 
 class ExtractRequest(BaseModel):

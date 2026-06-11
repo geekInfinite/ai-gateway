@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import os
 from functools import lru_cache
+from typing import List
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -32,6 +33,12 @@ class AppSettings(BaseModel):
     api_prefix: str = Field(default="/api/v1", description="统一 API 前缀")
     docs_url: str = Field(default="/docs", description="Swagger 文档地址")
     redoc_url: str = Field(default="/redoc", description="ReDoc 文档地址")
+    api_keys: List[str] = Field(
+        default_factory=list,
+        description="允许访问受保护接口的 API Key；为空表示开发阶段关闭鉴权",
+    )
+    rate_limit_per_minute: int = Field(default=60, description="每个调用方每分钟最多请求次数")
+    request_log_path: str = Field(default="logs/requests.jsonl", description="模型请求日志文件")
 
 
 @lru_cache(maxsize=1)
@@ -54,4 +61,11 @@ def get_settings() -> AppSettings:
         api_prefix=os.getenv("API_PREFIX", "/api/v1"),
         docs_url=os.getenv("DOCS_URL", "/docs"),
         redoc_url=os.getenv("REDOC_URL", "/redoc"),
+        api_keys=[
+            item.strip()
+            for item in os.getenv("AI_GATEWAY_API_KEYS", "").split(",")
+            if item.strip()
+        ],
+        rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
+        request_log_path=os.getenv("REQUEST_LOG_PATH", "logs/requests.jsonl"),
     )

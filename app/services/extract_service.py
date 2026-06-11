@@ -22,10 +22,13 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Dict, Type
 
 from pydantic import BaseModel, ValidationError
 
+from app.core.request_logger import log_model_request
+from app.llm.pricing import messages_to_text, usage_from_openai_response
 from app.schemas import ExtractRequest, ExtractResponse, LeadExtraction
 from llm_client import LLMClient
 
@@ -157,7 +160,7 @@ def validate_model_json(raw_json: str, schema_model: Type[BaseModel]) -> BaseMod
         ) from exc
 
 
-def extract_structured_data(request: ExtractRequest) -> ExtractResponse:
+def extract_structured_data(request: ExtractRequest, caller_id: str = "unknown") -> ExtractResponse:
     """执行一次结构化抽取。
 
     完整流程：
@@ -182,15 +185,34 @@ def extract_structured_data(request: ExtractRequest) -> ExtractResponse:
         model=request.model,
     )
 
-    raw_json = client.chat(
+    started = time.perf_counter()
+    response = client.client.chat.completions.create(
+        model=request.model or client.model,
         messages=messages,
         temperature=request.temperature,
         # response_format 是更强的格式约束；
         # prompt 中也写了 JSON 要求，是为了兼容不同模型并增强任务语义。
         response_format=build_response_format(request.schema_name, schema_model),
     )
+    raw_json = response.choices[0].message.content or ""
 
     validated = validate_model_json(raw_json, schema_model)
+    usage = usage_from_openai_response(
+        response,
+        fallback_prompt=messages_to_text(messages),
+        fallback_completion=raw_json,
+    )
+    latency_ms = int((time.perf_counter() - started) * 1000)
+    log_model_request(
+        endpoint="/extract",
+        provider=request.provider,
+        model=request.model or client.model,
+        latency_ms=latency_ms,
+        usage=usage,
+        status="success",
+        caller_id=caller_id,
+        extra={"schema_name": request.schema_name},
+    )
 
     return ExtractResponse(
         schema_name=request.schema_name,
