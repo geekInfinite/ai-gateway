@@ -22,7 +22,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 ProviderName = Literal["openai", "deepseek", "qwen", "custom"]
-MessageRole = Literal["system", "user", "assistant"]
+MessageRole = Literal["system", "user", "assistant", "tool"]
 ToolSource = Literal["internal", "mcp"]
 
 
@@ -49,6 +49,10 @@ class ChatMessage(BaseModel):
 class ChatRequest(BaseModel):
     """普通对话和流式对话共用的请求体。"""
 
+    conversation_id: Optional[str] = Field(
+        default=None,
+        description="会话 ID；不传则后端自动创建新会话",
+    )
     message: str = Field(..., min_length=1, description="当前用户输入")
     system_prompt: Optional[str] = Field(
         default=None,
@@ -81,6 +85,8 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     """普通对话响应。"""
 
+    conversation_id: Optional[str] = Field(default=None, description="本轮所属会话 ID")
+    message_id: Optional[str] = Field(default=None, description="本轮助手回复消息 ID")
     answer: str = Field(..., description="模型完整回复")
     provider: ProviderName = Field(..., description="本次使用的模型供应商")
     model: str = Field(..., description="本次使用的模型名称")
@@ -138,6 +144,80 @@ class ChatWithToolsResponse(ChatResponse):
     """带工具调用的聊天响应。"""
 
     tool_calls: List[ToolCallStep] = Field(default_factory=list, description="本轮执行过的工具调用")
+
+
+class ConversationCreateRequest(BaseModel):
+    """创建会话请求。"""
+
+    title: Optional[str] = Field(default=None, max_length=200, description="会话标题；为空时使用默认标题")
+    metadata_json: Dict[str, Any] = Field(default_factory=dict, description="业务扩展字段")
+
+
+class ConversationResponse(BaseModel):
+    """会话元数据响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str = Field(..., description="会话 ID")
+    user_id: str = Field(..., description="会话所属用户或调用方")
+    title: str = Field(..., description="会话标题")
+    status: str = Field(..., description="会话状态")
+    created_at: datetime = Field(..., description="创建时间")
+    updated_at: datetime = Field(..., description="最近更新时间")
+    metadata_json: Dict[str, Any] = Field(default_factory=dict, description="业务扩展字段")
+
+
+class ConversationListResponse(BaseModel):
+    """会话列表响应。"""
+
+    items: List[ConversationResponse] = Field(default_factory=list, description="会话列表")
+
+
+class MessageResponse(BaseModel):
+    """会话消息响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str = Field(..., description="消息 ID")
+    conversation_id: str = Field(..., description="所属会话 ID")
+    role: MessageRole = Field(..., description="消息角色")
+    content: str = Field(..., description="消息内容")
+    provider: Optional[str] = Field(default=None, description="生成该消息的模型供应商")
+    model: Optional[str] = Field(default=None, description="生成该消息的模型名称")
+    prompt_tokens: int = Field(default=0, description="提示词 token 数")
+    completion_tokens: int = Field(default=0, description="输出 token 数")
+    total_tokens: int = Field(default=0, description="总 token 数")
+    created_at: datetime = Field(..., description="创建时间")
+    metadata_json: Dict[str, Any] = Field(default_factory=dict, description="业务扩展字段")
+
+
+class MessageListResponse(BaseModel):
+    """会话消息列表响应。"""
+
+    items: List[MessageResponse] = Field(default_factory=list, description="消息列表")
+
+
+class ToolCallAuditResponse(BaseModel):
+    """工具调用审计响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str = Field(..., description="工具调用记录 ID")
+    conversation_id: str = Field(..., description="所属会话 ID")
+    assistant_message_id: Optional[str] = Field(default=None, description="触发或关联的助手消息 ID")
+    tool_name: str = Field(..., description="工具名称")
+    arguments_json: Dict[str, Any] = Field(default_factory=dict, description="工具参数")
+    result_json: Dict[str, Any] = Field(default_factory=dict, description="工具结果")
+    status: str = Field(..., description="执行状态：success 或 failed")
+    latency_ms: int = Field(..., description="工具执行耗时")
+    error_code: Optional[str] = Field(default=None, description="失败错误码")
+    created_at: datetime = Field(..., description="创建时间")
+
+
+class ToolCallAuditListResponse(BaseModel):
+    """工具调用审计列表响应。"""
+
+    items: List[ToolCallAuditResponse] = Field(default_factory=list, description="工具调用审计列表")
 
 
 class WeatherResponse(BaseModel):

@@ -19,6 +19,7 @@ from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.errors import AppError, app_error_handler, unhandled_error_handler
 from app.core.rate_limit import InMemoryRateLimitMiddleware
+from app.db.session import init_db
 
 
 def create_app() -> FastAPI:
@@ -31,6 +32,7 @@ def create_app() -> FastAPI:
     """
 
     settings = get_settings()
+    init_db()
     app = FastAPI(
         title=settings.app_name,
         version=settings.app_version,

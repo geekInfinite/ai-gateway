@@ -24,6 +24,7 @@ from fastapi import status
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.core.request_logger import log_model_request
+from app.db.session import session_scope
 from app.llm.pricing import TokenUsage, messages_to_text, usage_from_openai_response
 from app.schemas import (
     ChatRequest,
@@ -34,6 +35,8 @@ from app.schemas import (
     ToolListResponse,
     WeatherResponse,
 )
+from app.services import conversation_service
+from app.services.context_service import build_messages_from_history
 from app.tools.local_agent_tools import LOCAL_AGENT_TOOL_SPECS
 from app.tools.mcp_stdio import MCPServerConfig, MCPStdioClient
 from llm_client import LLMClient
@@ -278,156 +281,248 @@ def chat_with_tools(request: ChatRequest, caller_id: str = "unknown") -> ChatWit
     """
 
     started = time.perf_counter()
-    client = LLMClient(
-        provider=request.provider,
-        model=request.model,
-        timeout=request.timeout,
-    )
-    model = request.model or client.model
 
-    messages: list[dict[str, Any]] = LLMClient.build_messages(
-        user_prompt=request.message,
-        system_prompt=request.system_prompt or "你是一个能在需要时调用工具的 AI 助手。",
-        history=[item.model_dump() for item in request.history],
-    )
-    tools = get_tool_definitions()
+    with session_scope() as db:
+        conversation = conversation_service.get_or_create_conversation(
+            db,
+            conversation_id=request.conversation_id,
+            user_id=caller_id,
+            first_message=request.message,
+        )
+        conversation_service.append_user_message(
+            db,
+            conversation_id=conversation.id,
+            content=request.message,
+        )
+        db_messages = conversation_service.list_messages(
+            db,
+            conversation_id=conversation.id,
+            user_id=caller_id,
+        )
 
-    first_params = {
-        "model": model,
-        "messages": messages,
-        "tools": tools,
-        "tool_choice": "auto",
-        "temperature": request.temperature,
-    }
-    if request.max_tokens is not None:
-        first_params["max_tokens"] = request.max_tokens
+        client = LLMClient(
+            provider=request.provider,
+            model=request.model,
+            timeout=request.timeout,
+        )
+        model = request.model or client.model
+        messages = build_messages_from_history(
+            system_prompt=request.system_prompt or "你是一个能在需要时调用工具的 AI 助手。",
+            db_messages=db_messages,
+            request_history=request.history,
+        )
+        first_prompt_text = messages_to_text(messages)
+        tools = get_tool_definitions()
 
-    first_response = client.client.chat.completions.create(**first_params)
-    first_message = first_response.choices[0].message
-    tool_calls = first_message.tool_calls or []
+        first_params = {
+            "model": model,
+            "messages": messages,
+            "tools": tools,
+            "tool_choice": "auto",
+            "temperature": request.temperature,
+        }
+        if request.max_tokens is not None:
+            first_params["max_tokens"] = request.max_tokens
 
-    steps: List[ToolCallStep] = []
+        first_response = client.client.chat.completions.create(**first_params)
+        first_message = first_response.choices[0].message
+        tool_calls = first_message.tool_calls or []
+        steps: List[ToolCallStep] = []
 
-    if not tool_calls:
-        answer = first_message.content or ""
-        usage = usage_from_openai_response(
+        if not tool_calls:
+            answer = first_message.content or ""
+            usage = usage_from_openai_response(
+                first_response,
+                fallback_prompt=first_prompt_text,
+                fallback_completion=answer,
+            )
+            assistant_message = conversation_service.append_assistant_message(
+                db,
+                conversation_id=conversation.id,
+                content=answer,
+                provider=request.provider,
+                model=model,
+                usage=usage,
+            )
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            log_record = log_model_request(
+                endpoint="/chat/with-tools",
+                provider=request.provider,
+                model=model,
+                latency_ms=latency_ms,
+                usage=usage,
+                status="success",
+                caller_id=caller_id,
+                extra={
+                    "conversation_id": conversation.id,
+                    "message_id": assistant_message.id,
+                    "tool_call_count": 0,
+                },
+            )
+            return ChatWithToolsResponse(
+                conversation_id=conversation.id,
+                message_id=assistant_message.id,
+                answer=answer,
+                provider=request.provider,
+                model=model,
+                usage=log_record,
+                tool_calls=[],
+            )
+
+        # 把 assistant 的 tool_calls 也放回 messages。
+        # 这是 OpenAI tools 协议要求的上下文顺序：
+        # assistant(tool_calls) -> tool(result) -> assistant(final answer)
+        messages.append(
+            {
+                "role": "assistant",
+                "content": first_message.content,
+                "tool_calls": [
+                    {
+                        "id": call.id,
+                        "type": call.type,
+                        "function": {
+                            "name": call.function.name,
+                            "arguments": call.function.arguments,
+                        },
+                    }
+                    for call in tool_calls
+                ],
+            }
+        )
+
+        for call in tool_calls:
+            tool_name = call.function.name
+            try:
+                arguments = json.loads(call.function.arguments or "{}")
+            except json.JSONDecodeError as exc:
+                conversation_service.append_tool_call(
+                    db,
+                    conversation_id=conversation.id,
+                    tool_name=tool_name,
+                    arguments_json={"raw": call.function.arguments},
+                    result_json={},
+                    status="failed",
+                    latency_ms=0,
+                    error_code="invalid_tool_arguments",
+                )
+                # 这里提前 commit，是为了即使本轮请求失败，也能在审计表里看到失败原因。
+                db.commit()
+                raise AppError(
+                    code="invalid_tool_arguments",
+                    message=f"模型生成的工具参数不是合法 JSON: {call.function.arguments}",
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                ) from exc
+
+            tool_started = time.perf_counter()
+            try:
+                tool_response = execute_tool(tool_name, arguments)
+            except AppError as exc:
+                conversation_service.append_tool_call(
+                    db,
+                    conversation_id=conversation.id,
+                    tool_name=tool_name,
+                    arguments_json=arguments,
+                    result_json={},
+                    status="failed",
+                    latency_ms=int((time.perf_counter() - tool_started) * 1000),
+                    error_code=exc.code,
+                )
+                db.commit()
+                raise
+            tool_latency_ms = int((time.perf_counter() - tool_started) * 1000)
+            result_text = json.dumps(tool_response.result, ensure_ascii=False)
+
+            steps.append(
+                ToolCallStep(
+                    tool_name=tool_name,
+                    arguments=arguments,
+                    result=tool_response.result,
+                )
+            )
+            conversation_service.append_tool_call(
+                db,
+                conversation_id=conversation.id,
+                tool_name=tool_name,
+                arguments_json=arguments,
+                result_json=tool_response.result,
+                status="success",
+                latency_ms=tool_latency_ms,
+            )
+            conversation_service.append_tool_message(
+                db,
+                conversation_id=conversation.id,
+                content=result_text,
+                metadata_json={"tool_call_id": call.id, "tool_name": tool_name},
+            )
+
+            messages.append(
+                {
+                    "role": "tool",
+                    "tool_call_id": call.id,
+                    "content": result_text,
+                }
+            )
+
+        second_params = {
+            "model": model,
+            "messages": messages,
+            "temperature": request.temperature,
+        }
+        if request.max_tokens is not None:
+            second_params["max_tokens"] = request.max_tokens
+
+        second_response = client.client.chat.completions.create(**second_params)
+        answer = second_response.choices[0].message.content or ""
+
+        # 两次模型调用都消耗 token，这里做合并统计。
+        first_usage = usage_from_openai_response(
             first_response,
+            fallback_prompt=first_prompt_text,
+            fallback_completion=json.dumps([step.model_dump() for step in steps], ensure_ascii=False),
+        )
+        second_usage = usage_from_openai_response(
+            second_response,
             fallback_prompt=messages_to_text(messages),
             fallback_completion=answer,
         )
+        total_usage = TokenUsage(
+            prompt_tokens=first_usage.prompt_tokens + second_usage.prompt_tokens,
+            completion_tokens=first_usage.completion_tokens + second_usage.completion_tokens,
+            total_tokens=first_usage.total_tokens + second_usage.total_tokens,
+            estimated=first_usage.estimated or second_usage.estimated,
+        )
+
+        assistant_message = conversation_service.append_assistant_message(
+            db,
+            conversation_id=conversation.id,
+            content=answer,
+            provider=request.provider,
+            model=model,
+            usage=total_usage,
+        )
+
         latency_ms = int((time.perf_counter() - started) * 1000)
         log_record = log_model_request(
             endpoint="/chat/with-tools",
             provider=request.provider,
             model=model,
             latency_ms=latency_ms,
-            usage=usage,
+            usage=total_usage,
             status="success",
             caller_id=caller_id,
-            extra={"tool_call_count": 0},
+            extra={
+                "conversation_id": conversation.id,
+                "message_id": assistant_message.id,
+                "tool_call_count": len(steps),
+            },
         )
+
         return ChatWithToolsResponse(
+            conversation_id=conversation.id,
+            message_id=assistant_message.id,
             answer=answer,
             provider=request.provider,
             model=model,
             usage=log_record,
-            tool_calls=[],
+            tool_calls=steps,
         )
-
-    # 把 assistant 的 tool_calls 也放回 messages。
-    # 这是 OpenAI tools 协议要求的上下文顺序：
-    # assistant(tool_calls) -> tool(result) -> assistant(final answer)
-    messages.append(
-        {
-            "role": "assistant",
-            "content": first_message.content,
-            "tool_calls": [
-                {
-                    "id": call.id,
-                    "type": call.type,
-                    "function": {
-                        "name": call.function.name,
-                        "arguments": call.function.arguments,
-                    },
-                }
-                for call in tool_calls
-            ],
-        }
-    )
-
-    for call in tool_calls:
-        tool_name = call.function.name
-        try:
-            arguments = json.loads(call.function.arguments or "{}")
-        except json.JSONDecodeError as exc:
-            raise AppError(
-                code="invalid_tool_arguments",
-                message=f"模型生成的工具参数不是合法 JSON: {call.function.arguments}",
-                status_code=status.HTTP_400_BAD_REQUEST,
-            ) from exc
-
-        tool_response = execute_tool(tool_name, arguments)
-        steps.append(
-            ToolCallStep(
-                tool_name=tool_name,
-                arguments=arguments,
-                result=tool_response.result,
-            )
-        )
-
-        messages.append(
-            {
-                "role": "tool",
-                "tool_call_id": call.id,
-                "content": json.dumps(tool_response.result, ensure_ascii=False),
-            }
-        )
-
-    second_params = {
-        "model": model,
-        "messages": messages,
-        "temperature": request.temperature,
-    }
-    if request.max_tokens is not None:
-        second_params["max_tokens"] = request.max_tokens
-
-    second_response = client.client.chat.completions.create(**second_params)
-    answer = second_response.choices[0].message.content or ""
-
-    # 两次模型调用都消耗 token，这里做合并统计。
-    first_usage = usage_from_openai_response(
-        first_response,
-        fallback_prompt=messages_to_text(messages),
-        fallback_completion=json.dumps([step.model_dump() for step in steps], ensure_ascii=False),
-    )
-    second_usage = usage_from_openai_response(
-        second_response,
-        fallback_prompt=messages_to_text(messages),
-        fallback_completion=answer,
-    )
-    total_usage = TokenUsage(
-        prompt_tokens=first_usage.prompt_tokens + second_usage.prompt_tokens,
-        completion_tokens=first_usage.completion_tokens + second_usage.completion_tokens,
-        total_tokens=first_usage.total_tokens + second_usage.total_tokens,
-        estimated=first_usage.estimated or second_usage.estimated,
-    )
-
-    latency_ms = int((time.perf_counter() - started) * 1000)
-    log_record = log_model_request(
-        endpoint="/chat/with-tools",
-        provider=request.provider,
-        model=model,
-        latency_ms=latency_ms,
-        usage=total_usage,
-        status="success",
-        caller_id=caller_id,
-        extra={"tool_call_count": len(steps)},
-    )
-
-    return ChatWithToolsResponse(
-        answer=answer,
-        provider=request.provider,
-        model=model,
-        usage=log_record,
-        tool_calls=steps,
-    )

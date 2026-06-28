@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+
+.venv/
+.venv_old/
+
+.env
+data/
+logs/
+tmp/
+%SystemDrive%/

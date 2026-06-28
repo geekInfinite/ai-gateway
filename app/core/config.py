@@ -40,6 +40,14 @@ class AppSettings(BaseModel):
     )
     rate_limit_per_minute: int = Field(default=60, description="每个调用方每分钟最多请求次数")
     request_log_path: str = Field(default="logs/requests.jsonl", description="模型请求日志文件")
+    database_url: str = Field(
+        default="sqlite:///./data/ai_agent.db",
+        description="会话数据库连接地址；本地默认使用 SQLite",
+    )
+    max_history_messages: int = Field(
+        default=20,
+        description="构造模型上下文时最多携带的最近历史消息条数",
+    )
     mcp_servers: Dict[str, Dict[str, Any]] = Field(
         default_factory=dict,
         description="MCP stdio server 配置，来自 MCP_SERVERS_JSON",
@@ -87,6 +95,8 @@ def get_settings() -> AppSettings:
         ],
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
         request_log_path=os.getenv("REQUEST_LOG_PATH", "logs/requests.jsonl"),
+        database_url=os.getenv("DATABASE_URL", "sqlite:///./data/ai_agent.db"),
+        max_history_messages=int(os.getenv("MAX_HISTORY_MESSAGES", "20")),
         mcp_servers=mcp_servers,
         tool_workspace_root=os.getenv("TOOL_WORKSPACE_ROOT", "."),
         enable_write_tools=os.getenv("ENABLE_WRITE_TOOLS", "false").lower() == "true",
