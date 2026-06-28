@@ -14,6 +14,9 @@ const els = {
   apiKeyInput: document.getElementById("apiKeyInput"),
   providerSelect: document.getElementById("providerSelect"),
   modelInput: document.getElementById("modelInput"),
+  uploadButton: document.getElementById("uploadButton"),
+  fileInput: document.getElementById("fileInput"),
+  attachmentList: document.getElementById("attachmentList"),
 };
 
 const MODEL_OPTIONS_BY_PROVIDER = {
@@ -43,6 +46,10 @@ const state = {
   messagesByConversation: new Map(),
   sending: false,
   chatResponseMode: "complete",
+  enableChatTools: false,
+  uploadedFiles: [],
+  uploadingFiles: false,
+  pendingUploadPromise: null,
 };
 
 function renderModelOptions() {
@@ -65,7 +72,162 @@ function renderModelOptions() {
   }
 }
 
-function apiHeaders() {
+
+function apiAuthHeaders() {
+  const headers = {};
+  const apiKey = els.apiKeyInput.value.trim();
+  if (apiKey) headers["X-API-Key"] = apiKey;
+  return headers;
+}
+
+function formatFileSize(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 KB";
+  if (bytes < 1024 * 1024) return `${Math.ceil(bytes / 1024)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function renderAttachments() {
+  els.attachmentList.innerHTML = "";
+  for (const file of state.uploadedFiles) {
+    const chip = document.createElement("div");
+    chip.className = `attachment-chip ${file.status || "ready"}`;
+
+    const label = document.createElement("span");
+    const name = file.original_filename || file.name || "upload";
+    const size = formatFileSize(file.size_bytes || file.size || 0);
+    if (file.status === "uploading") {
+      label.textContent = `${name} · ${file.progress || 0}%`;
+    } else if (file.status === "error") {
+      label.textContent = `${name} · 上传失败`;
+    } else {
+      label.textContent = `${name} · ${size}`;
+    }
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.title = "移除附件";
+    remove.textContent = "×";
+    remove.addEventListener("click", () => {
+      state.uploadedFiles = state.uploadedFiles.filter((item) => item.local_id !== file.local_id && item.id !== file.id);
+      renderAttachments();
+    });
+
+    chip.append(label, remove);
+    if (file.status === "uploading") {
+      const progress = document.createElement("div");
+      progress.className = "attachment-progress";
+      const bar = document.createElement("div");
+      bar.style.width = `${file.progress || 0}%`;
+      progress.appendChild(bar);
+      chip.appendChild(progress);
+    }
+    els.attachmentList.appendChild(chip);
+  }
+}
+
+function uploadFileWithProgress(file, attachment) {
+  return new Promise((resolve, reject) => {
+    const form = new FormData();
+    form.append("file", file);
+    if (state.activeId && state.activeId !== state.draftId) {
+      form.append("conversation_id", state.activeId);
+    }
+
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_PREFIX}/uploads`);
+    for (const [key, value] of Object.entries(apiAuthHeaders())) {
+      xhr.setRequestHeader(key, value);
+    }
+
+    xhr.upload.addEventListener("progress", (event) => {
+      if (!event.lengthComputable) return;
+      attachment.progress = Math.min(99, Math.round((event.loaded / event.total) * 100));
+      renderAttachments();
+    });
+
+    xhr.addEventListener("load", () => {
+      let body = null;
+      try {
+        body = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch (error) {
+        attachment.status = "error";
+        attachment.error = "上传响应解析失败";
+        renderAttachments();
+        reject(new Error(attachment.error));
+        return;
+      }
+
+      if (xhr.status < 200 || xhr.status >= 300) {
+        attachment.status = "error";
+        attachment.error = body?.error?.message || body?.detail || "上传失败";
+        renderAttachments();
+        reject(new Error(attachment.error));
+        return;
+      }
+
+      Object.assign(attachment, body, {
+        status: "ready",
+        progress: 100,
+        local_id: attachment.local_id,
+      });
+      renderAttachments();
+      resolve(body);
+    });
+
+    xhr.addEventListener("error", () => {
+      attachment.status = "error";
+      attachment.error = "网络错误，上传失败";
+      renderAttachments();
+      reject(new Error(attachment.error));
+    });
+
+    xhr.send(form);
+  });
+}
+
+async function uploadSelectedFiles(files) {
+  if (!files.length) return;
+
+  const attachments = files.map((file) => ({
+    local_id: `local:${crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}:${Math.random()}`}`,
+    name: file.name,
+    size: file.size,
+    status: "uploading",
+    progress: 0,
+  }));
+  state.uploadedFiles.push(...attachments);
+  renderAttachments();
+
+  const uploadJob = (async () => {
+    state.uploadingFiles = true;
+    els.uploadButton.disabled = true;
+    setStatus("正在上传文件...");
+    try {
+      for (let index = 0; index < files.length; index += 1) {
+        await uploadFileWithProgress(files[index], attachments[index]);
+      }
+      setStatus("文件已上传，发送消息时会随本轮一起引用");
+    } catch (error) {
+      setStatus(error.message, true);
+      throw error;
+    } finally {
+      els.fileInput.value = "";
+      els.uploadButton.disabled = false;
+      state.uploadingFiles = false;
+    }
+  })();
+
+  state.pendingUploadPromise = uploadJob;
+  try {
+    await uploadJob;
+  } catch (error) {
+    // 状态栏已经展示上传错误；这里吞掉异常，避免浏览器控制台出现未处理 Promise。
+  } finally {
+    if (state.pendingUploadPromise === uploadJob) {
+      state.pendingUploadPromise = null;
+    }
+  }
+}function apiHeaders() {
   const headers = { "Content-Type": "application/json" };
   const apiKey = els.apiKeyInput.value.trim();
   if (apiKey) headers["X-API-Key"] = apiKey;
@@ -254,6 +416,8 @@ async function selectConversation(conversationId) {
 function newChat() {
   state.activeId = state.draftId;
   state.messagesByConversation.set(state.draftId, []);
+  state.uploadedFiles = [];
+  renderAttachments();
   els.messageInput.focus();
   els.shell.classList.remove("sidebar-open");
   renderConversations();
@@ -302,8 +466,10 @@ async function loadAppConfig() {
   try {
     const config = await apiFetch("/config", { method: "GET" });
     state.chatResponseMode = config.chat_response_mode === "stream" ? "stream" : "complete";
+    state.enableChatTools = Boolean(config.enable_chat_tools);
   } catch (error) {
     state.chatResponseMode = "complete";
+    state.enableChatTools = false;
   }
 }
 
@@ -314,6 +480,7 @@ function buildChatPayload(text, previousId) {
     provider: els.providerSelect.value,
     model: els.modelInput.value || null,
     temperature: 0.7,
+    file_ids: state.uploadedFiles.filter((file) => file.status === "ready" && file.id).map((file) => file.id),
   };
 }
 
@@ -328,7 +495,8 @@ function replacePendingAssistant(conversationId, content, pending = false) {
 }
 
 async function sendCompleteMessage(payload, previousId) {
-  const data = await apiFetch("/chat", { method: "POST", body: JSON.stringify(payload) });
+  const path = state.enableChatTools ? "/chat/with-tools" : "/chat";
+  const data = await apiFetch(path, { method: "POST", body: JSON.stringify(payload) });
   const finalId = data.conversation_id || previousId;
   const finalMessages = state.messagesByConversation.get(previousId) || [];
   finalMessages[finalMessages.length - 1] = { role: "assistant", content: data.answer || "" };
@@ -342,6 +510,8 @@ async function sendCompleteMessage(payload, previousId) {
   await loadConversations();
   renderConversations();
   renderMessages();
+  state.uploadedFiles = [];
+  renderAttachments();
   setStatus(`${data.provider} · ${data.model}`);
 }
 
@@ -363,7 +533,8 @@ function parseSseBlock(block) {
   return event;
 }
 async function sendStreamMessage(payload, previousId) {
-  const response = await fetch(`${API_PREFIX}/chat/stream`, {
+  const streamPath = state.enableChatTools ? "/chat/with-tools/stream" : "/chat/stream";
+  const response = await fetch(`${API_PREFIX}${streamPath}`, {
     method: "POST",
     headers: apiHeaders(),
     body: JSON.stringify(payload),
@@ -397,6 +568,14 @@ async function sendStreamMessage(payload, previousId) {
         finalData = data;
         continue;
       }
+      if (event.type === "tool_call") {
+        setStatus(`正在调用工具：${data.tool_name || "tool"}`);
+        continue;
+      }
+      if (event.type === "tool_result") {
+        setStatus(`工具调用完成：${data.tool_name || "tool"}`);
+        continue;
+      }
 
       if (data.delta) {
         answer += data.delta;
@@ -426,13 +605,27 @@ async function sendStreamMessage(payload, previousId) {
   await loadConversations();
   renderConversations();
   renderMessages();
+  state.uploadedFiles = [];
+  renderAttachments();
   setStatus(`${finalData?.provider || payload.provider} · ${finalData?.model || payload.model}`);
 }
 
 async function sendMessage(event) {
   event.preventDefault();
+  if (state.sending) return;
+
+  if (state.pendingUploadPromise) {
+    setStatus("文件还在上传，上传完成后会发送消息...");
+    try {
+      await state.pendingUploadPromise;
+    } catch (error) {
+      setStatus(error.message, true);
+      return;
+    }
+  }
+
   const text = els.messageInput.value.trim();
-  if (!text || state.sending) return;
+  if (!text) return;
 
   ensureDraft();
   const previousId = state.activeId;
@@ -445,7 +638,8 @@ async function sendMessage(event) {
   autosizeInput();
   state.sending = true;
   els.sendButton.disabled = true;
-  setStatus(state.chatResponseMode === "stream" ? "正在流式生成回复..." : "正在生成回复...");
+  const modeText = state.enableChatTools ? "（tools 已启用）" : "";
+  setStatus(state.chatResponseMode === "stream" ? `正在流式生成回复${modeText}...` : `正在生成回复${modeText}...`);
   renderConversations();
   renderMessages();
 
@@ -470,6 +664,8 @@ async function sendMessage(event) {
     els.messageInput.focus();
   }
 }
+els.uploadButton.addEventListener("click", () => els.fileInput.click());
+els.fileInput.addEventListener("change", () => uploadSelectedFiles(Array.from(els.fileInput.files || [])));
 els.newChatButton.addEventListener("click", newChat);
 els.sidebarToggle.addEventListener("click", () => els.shell.classList.toggle("sidebar-open"));
 els.chatForm.addEventListener("submit", sendMessage);
@@ -502,4 +698,5 @@ els.providerSelect.value = localStorage.getItem("ai_gateway_provider") || "qwen"
 renderModelOptions();
 
 autosizeInput();
+renderAttachments();
 loadAppConfig().finally(loadConversations);

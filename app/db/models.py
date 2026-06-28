@@ -50,6 +50,10 @@ class Conversation(Base):
         back_populates="conversation",
         cascade="all, delete-orphan",
     )
+    uploads: Mapped[list["UploadedFile"]] = relationship(
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+    )
 
 
 class Message(Base):
@@ -71,6 +75,27 @@ class Message(Base):
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
+class UploadedFile(Base):
+    """用户主动上传到服务端的文件元数据。
+
+    注意：这里保存的是后端受控目录里的相对路径，不保存用户本机路径。
+    浏览器上传文件时也不会把真实本地路径交给后端，后端只能访问用户主动上传的内容。
+    """
+
+    __tablename__ = "uploaded_files"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: new_id("file"))
+    user_id: Mapped[str] = mapped_column(String(128), index=True)
+    conversation_id: Mapped[str | None] = mapped_column(ForeignKey("conversations.id"), nullable=True, index=True)
+    original_filename: Mapped[str] = mapped_column(String(255))
+    stored_filename: Mapped[str] = mapped_column(String(255))
+    relative_path: Mapped[str] = mapped_column(String(500))
+    content_type: Mapped[str] = mapped_column(String(200), default="application/octet-stream")
+    size_bytes: Mapped[int] = mapped_column(Integer, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, index=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+
+    conversation: Mapped[Conversation | None] = relationship(back_populates="uploads")
 
 class ToolCall(Base):
     """工具调用审计记录。
@@ -97,3 +122,4 @@ class ToolCall(Base):
 
 Index("ix_messages_conversation_created", Message.conversation_id, Message.created_at)
 Index("ix_tool_calls_conversation_created", ToolCall.conversation_id, ToolCall.created_at)
+Index("ix_uploaded_files_user_created", UploadedFile.user_id, UploadedFile.created_at)

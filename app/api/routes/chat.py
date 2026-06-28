@@ -12,6 +12,7 @@ from app.schemas import ChatRequest, ChatResponse, ChatWithToolsResponse
 from app.services.chat_service import chat as run_chat
 from app.services.chat_service import stream_chat as run_stream_chat
 from app.services.tool_service import chat_with_tools as run_chat_with_tools
+from app.services.tool_service import stream_chat_with_tools as run_stream_chat_with_tools
 
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -53,6 +54,31 @@ def chat_stream(request: ChatRequest, caller_id: str = Depends(require_api_key))
         media_type="text/event-stream",
     )
 
+@router.post("/with-tools/stream")
+def chat_with_tools_stream(
+    request: ChatRequest,
+    caller_id: str = Depends(require_api_key),
+) -> StreamingResponse:
+    """SSE 流式 + tools 对话接口。
+
+    第一阶段由模型自动判断是否需要工具；若需要，后端执行工具；最终回答阶段用
+    SSE 逐段返回给前端。工具事件也会以 tool_call/tool_result 形式发出，便于前端
+    后续展示“正在调用工具”。
+    """
+
+    def event_generator():
+        for event in run_stream_chat_with_tools(request, caller_id=caller_id):
+            event_name = str(event.get("event", "delta"))
+            payload = json.dumps({key: value for key, value in event.items() if key != "event"}, ensure_ascii=False)
+            if event_name == "delta":
+                yield f"data: {payload}\n\n"
+            else:
+                yield f"event: {event_name}\ndata: {payload}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+    )
 
 @router.post("/with-tools", response_model=ChatWithToolsResponse)
 def chat_with_tools(

@@ -18,7 +18,10 @@ def app_config() -> AppConfigResponse:
     """返回前端需要的公开运行配置。"""
 
     settings = get_settings()
-    return AppConfigResponse(chat_response_mode=settings.chat_response_mode)
+    return AppConfigResponse(
+        chat_response_mode=settings.chat_response_mode,
+        enable_chat_tools=settings.enable_chat_tools,
+    )
 
 
 @router.get("/health", response_model=HealthResponse)

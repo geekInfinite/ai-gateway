@@ -31,7 +31,7 @@ def list_tools(_: str = Depends(require_api_key)) -> ToolListResponse:
 @router.post("/call", response_model=ToolCallResponse)
 def call_tool(
     request: ToolCallRequest,
-    _: str = Depends(require_api_key),
+    caller_id: str = Depends(require_api_key),
 ) -> ToolCallResponse:
     """直接调用工具。
 
@@ -44,7 +44,7 @@ def call_tool(
         }
     """
 
-    return execute_tool(request.name, request.arguments)
+    return execute_tool(request.name, request.arguments, caller_id=caller_id)
 
 
 @router.get("/weather_or_mock", response_model=WeatherResponse)

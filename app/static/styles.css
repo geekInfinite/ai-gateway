@@ -346,7 +346,7 @@ button {
 
 .composer {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 40px;
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
   gap: 10px;
   width: min(100%, 860px);
   margin: 0 auto;
@@ -368,6 +368,7 @@ button {
   color: var(--text);
 }
 
+.icon-button,
 .send-button {
   display: inline-flex;
   width: 40px;
@@ -386,6 +387,85 @@ button {
 .send-button:disabled {
   cursor: not-allowed;
   background: #c5c5d2;
+}
+.icon-button {
+  background: var(--surface-soft);
+  color: var(--text);
+  font-size: 22px;
+}
+
+.icon-button:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+}
+
+.attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: min(100%, 860px);
+  margin: 8px auto 0;
+}
+
+.attachment-chip {
+  display: inline-flex;
+  max-width: 100%;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.attachment-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-chip button {
+  width: 18px;
+  height: 18px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  line-height: 1;
+}
+
+.attachment-chip button:hover {
+  background: var(--surface-soft);
+  color: var(--danger);
+}
+.attachment-chip.uploading {
+  position: relative;
+  padding-bottom: 9px;
+}
+
+.attachment-chip.error {
+  border-color: rgba(239, 68, 68, 0.45);
+  color: #b91c1c;
+}
+
+.attachment-progress {
+  position: absolute;
+  right: 8px;
+  bottom: 4px;
+  left: 8px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-soft);
+}
+
+.attachment-progress div {
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 120ms ease;
 }
 
 .status-line {

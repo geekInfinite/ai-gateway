@@ -43,7 +43,29 @@ class AppSettings(BaseModel):
         default="complete",
         description="前端聊天默认响应模式：complete 一次性返回，stream 使用 SSE 流式返回",
     )
+    enable_chat_tools: bool = Field(
+        default=False,
+        description="前端聊天是否默认启用 tools 自动调用流程",
+    )
     request_log_path: str = Field(default="logs/requests.jsonl", description="模型请求日志文件")
+    upload_root: str = Field(default="data/uploads", description="用户上传文件保存目录")
+    max_upload_bytes: int = Field(default=10 * 1024 * 1024, description="单个上传文件最大字节数")
+    allowed_upload_mime_types: List[str] = Field(
+        default_factory=lambda: [
+            "text/plain",
+            "text/markdown",
+            "text/csv",
+            "application/json",
+            "application/pdf",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "application/vnd.ms-excel",
+            "image/png",
+            "image/jpeg",
+            "image/webp",
+            "image/gif",
+        ],
+        description="允许上传的 MIME 类型；为空列表表示不限制",
+    )
     database_url: str = Field(
         default="sqlite:///./data/ai_agent.db",
         description="会话数据库连接地址；本地默认使用 SQLite",
@@ -99,7 +121,18 @@ def get_settings() -> AppSettings:
         ],
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
         chat_response_mode=os.getenv("CHAT_RESPONSE_MODE", "complete").strip().lower(),
+        enable_chat_tools=os.getenv("ENABLE_CHAT_TOOLS", "false").lower() == "true",
         request_log_path=os.getenv("REQUEST_LOG_PATH", "logs/requests.jsonl"),
+        upload_root=os.getenv("UPLOAD_ROOT", "data/uploads"),
+        max_upload_bytes=int(os.getenv("MAX_UPLOAD_BYTES", str(10 * 1024 * 1024))),
+        allowed_upload_mime_types=[
+            item.strip()
+            for item in os.getenv(
+                "ALLOWED_UPLOAD_MIME_TYPES",
+                "text/plain,text/markdown,text/csv,application/json,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,image/png,image/jpeg,image/webp,image/gif",
+            ).split(",")
+            if item.strip()
+        ],
         database_url=os.getenv("DATABASE_URL", "sqlite:///./data/ai_agent.db"),
         max_history_messages=int(os.getenv("MAX_HISTORY_MESSAGES", "20")),
         mcp_servers=mcp_servers,

@@ -80,7 +80,8 @@ PROVIDER_CONFIGS: Dict[ProviderName, ProviderConfig] = {
         api_key_env="DASHSCOPE_API_KEY",
         base_url_env="DASHSCOPE_BASE_URL",
         base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
-        default_model="qwen-plus",
+        # default_model="qwen-plus",
+        default_model= "qwen3.5-plus",
     ),
 }
 

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from app.api.routes import chat, conversations, extract, health, logs, tools
+from app.api.routes import chat, conversations, extract, health, logs, tools, uploads
 
 
 api_router = APIRouter()
@@ -17,4 +17,5 @@ api_router.include_router(conversations.router)
 api_router.include_router(chat.router)
 api_router.include_router(extract.router)
 api_router.include_router(tools.router)
+api_router.include_router(uploads.router)
 api_router.include_router(logs.router)

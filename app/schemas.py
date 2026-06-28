@@ -43,6 +43,10 @@ class AppConfigResponse(BaseModel):
         ...,
         description="前端聊天默认响应模式",
     )
+    enable_chat_tools: bool = Field(
+        ...,
+        description="前端聊天是否默认启用 tools 自动调用流程",
+    )
 
 
 class ChatMessage(BaseModel):
@@ -84,6 +88,10 @@ class ChatRequest(BaseModel):
         gt=0,
         description="限制模型最大输出 token 数",
     )
+    file_ids: List[str] = Field(
+        default_factory=list,
+        description="本轮消息关联的上传文件 ID；模型可通过工具按需读取这些文件",
+    )
     timeout: float = Field(
         default=60.0,
         gt=0,
@@ -101,6 +109,23 @@ class ChatResponse(BaseModel):
     model: str = Field(..., description="本次使用的模型名称")
     usage: Optional[Dict[str, Any]] = Field(default=None, description="token 与费用统计")
 
+class UploadedFileResponse(BaseModel):
+    """上传文件响应。"""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str = Field(..., description="上传文件 ID，后续聊天通过这个 ID 引用文件")
+    conversation_id: Optional[str] = Field(default=None, description="文件关联的会话 ID，可为空")
+    original_filename: str = Field(..., description="用户上传时的原始文件名")
+    content_type: str = Field(..., description="文件 MIME 类型")
+    size_bytes: int = Field(..., description="文件大小，单位字节")
+    created_at: datetime = Field(..., description="上传时间")
+
+
+class UploadedFileListResponse(BaseModel):
+    """上传文件列表响应。"""
+
+    items: List[UploadedFileResponse] = Field(default_factory=list, description="上传文件列表")
 
 class ToolCallStep(BaseModel):
     """一次工具调用步骤。

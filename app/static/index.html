@@ -46,11 +46,14 @@
 
         <footer class="composer-wrap">
           <form class="composer" id="chatForm">
+            <button id="uploadButton" class="icon-button" type="button" title="上传文件">+</button>
+            <input id="fileInput" type="file" accept=".txt,.md,.json,.csv,.pdf,.docx,.png,.jpg,.jpeg,.webp,.gif" multiple hidden />
             <textarea id="messageInput" rows="1" placeholder="给 AI Gateway 发送消息" autocomplete="off"></textarea>
             <button id="sendButton" class="send-button" type="submit" title="发送">
               <span>↑</span>
             </button>
           </form>
+          <div class="attachment-list" id="attachmentList" aria-live="polite"></div>
           <p class="status-line" id="statusLine">Enter 发送，Shift + Enter 换行</p>
         </footer>
       </main>

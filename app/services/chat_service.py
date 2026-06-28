@@ -19,7 +19,7 @@ from app.core.request_logger import log_model_request
 from app.db.session import session_scope
 from app.llm.pricing import estimate_usage, messages_to_text, usage_from_openai_response
 from app.schemas import ChatRequest, ChatResponse
-from app.services import conversation_service
+from app.services import conversation_service, upload_service
 from app.services.context_service import build_messages_from_history
 from llm_client import LLMClient
 
@@ -44,6 +44,12 @@ def chat(request: ChatRequest, caller_id: str = "unknown") -> ChatResponse:
 
         # 2. 先保存用户消息，再从数据库构造上下文。
         # 这样后端成为历史记录的唯一可信来源，前端不需要每次手动传 history。
+        upload_service.attach_uploads_to_conversation(
+            db,
+            file_ids=request.file_ids,
+            user_id=caller_id,
+            conversation_id=conversation.id,
+        )
         conversation_service.append_user_message(
             db,
             conversation_id=conversation.id,
@@ -59,6 +65,13 @@ def chat(request: ChatRequest, caller_id: str = "unknown") -> ChatResponse:
             db_messages=db_messages,
             request_history=request.history,
         )
+        attachment_context = upload_service.upload_context_for_model(
+            db,
+            file_ids=request.file_ids,
+            user_id=caller_id,
+        )
+        if attachment_context:
+            messages.append({"role": "system", "content": attachment_context})
 
         client = LLMClient(
             provider=request.provider,
@@ -129,6 +142,12 @@ def stream_chat(request: ChatRequest, caller_id: str = "unknown") -> Iterator[di
             user_id=caller_id,
             first_message=request.message,
         )
+        upload_service.attach_uploads_to_conversation(
+            db,
+            file_ids=request.file_ids,
+            user_id=caller_id,
+            conversation_id=conversation.id,
+        )
         conversation_service.append_user_message(
             db,
             conversation_id=conversation.id,
@@ -144,6 +163,13 @@ def stream_chat(request: ChatRequest, caller_id: str = "unknown") -> Iterator[di
             db_messages=db_messages,
             request_history=request.history,
         )
+        attachment_context = upload_service.upload_context_for_model(
+            db,
+            file_ids=request.file_ids,
+            user_id=caller_id,
+        )
+        if attachment_context:
+            messages.append({"role": "system", "content": attachment_context})
 
         client = LLMClient(
             provider=request.provider,
