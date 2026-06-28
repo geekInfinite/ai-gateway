@@ -17,7 +17,7 @@ import time
 
 from app.core.request_logger import log_model_request
 from app.db.session import session_scope
-from app.llm.pricing import messages_to_text, usage_from_openai_response
+from app.llm.pricing import estimate_usage, messages_to_text, usage_from_openai_response
 from app.schemas import ChatRequest, ChatResponse
 from app.services import conversation_service
 from app.services.context_service import build_messages_from_history
@@ -113,25 +113,92 @@ def chat(request: ChatRequest, caller_id: str = "unknown") -> ChatResponse:
         )
 
 
-def stream_chat(request: ChatRequest) -> Iterator[str]:
+def stream_chat(request: ChatRequest, caller_id: str = "unknown") -> Iterator[dict[str, object]]:
     """流式对话。
 
-    这个函数只负责把 LLMClient 的 token/chunk 继续 yield 出去。
-    HTTP 层会把这些 chunk 包装成 SSE 格式。
+    流式接口边生成边 yield delta，同时在结束后保存完整助手消息。
+    最后一条 done 事件会带回 conversation_id / message_id，供前端刷新会话状态。
     """
 
-    client = LLMClient(
-        provider=request.provider,
-        model=request.model,
-        timeout=request.timeout,
-    )
-    messages = LLMClient.build_messages(
-        user_prompt=request.message,
-        system_prompt=request.system_prompt,
-        history=[item.model_dump() for item in request.history],
-    )
-    yield from client.stream_chat(
-        messages=messages,
-        temperature=request.temperature,
-        max_tokens=request.max_tokens,
-    )
+    started = time.perf_counter()
+
+    with session_scope() as db:
+        conversation = conversation_service.get_or_create_conversation(
+            db,
+            conversation_id=request.conversation_id,
+            user_id=caller_id,
+            first_message=request.message,
+        )
+        conversation_service.append_user_message(
+            db,
+            conversation_id=conversation.id,
+            content=request.message,
+        )
+        db_messages = conversation_service.list_messages(
+            db,
+            conversation_id=conversation.id,
+            user_id=caller_id,
+        )
+        messages = build_messages_from_history(
+            system_prompt=request.system_prompt,
+            db_messages=db_messages,
+            request_history=request.history,
+        )
+
+        client = LLMClient(
+            provider=request.provider,
+            model=request.model,
+            timeout=request.timeout,
+        )
+        model = request.model or client.model
+        call_params = {
+            "model": model,
+            "messages": messages,
+            "temperature": request.temperature,
+            "stream": True,
+        }
+        if request.max_tokens is not None:
+            call_params["max_tokens"] = request.max_tokens
+
+        answer_parts: list[str] = []
+        stream = client.client.chat.completions.create(**call_params)
+        for chunk in stream:
+            delta = chunk.choices[0].delta.content
+            if not delta:
+                continue
+            answer_parts.append(delta)
+            yield {"event": "delta", "delta": delta}
+
+        answer = "".join(answer_parts)
+        usage = estimate_usage(
+            prompt_text=messages_to_text(messages),
+            completion_text=answer,
+        )
+        assistant_message = conversation_service.append_assistant_message(
+            db,
+            conversation_id=conversation.id,
+            content=answer,
+            provider=request.provider,
+            model=model,
+            usage=usage,
+        )
+
+        latency_ms = int((time.perf_counter() - started) * 1000)
+        log_record = log_model_request(
+            endpoint="/chat/stream",
+            provider=request.provider,
+            model=model,
+            latency_ms=latency_ms,
+            usage=usage,
+            status="success",
+            caller_id=caller_id,
+            extra={"conversation_id": conversation.id, "message_id": assistant_message.id},
+        )
+        yield {
+            "event": "done",
+            "conversation_id": conversation.id,
+            "message_id": assistant_message.id,
+            "provider": request.provider,
+            "model": model,
+            "usage": log_record,
+        }

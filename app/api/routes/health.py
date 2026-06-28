@@ -7,10 +7,18 @@ from datetime import datetime, timezone
 from fastapi import APIRouter
 
 from app.core.config import get_settings
-from app.schemas import HealthResponse
+from app.schemas import AppConfigResponse, HealthResponse
 
 
 router = APIRouter(tags=["health"])
+
+
+@router.get("/config", response_model=AppConfigResponse)
+def app_config() -> AppConfigResponse:
+    """返回前端需要的公开运行配置。"""
+
+    settings = get_settings()
+    return AppConfigResponse(chat_response_mode=settings.chat_response_mode)
 
 
 @router.get("/health", response_model=HealthResponse)

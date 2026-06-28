@@ -28,7 +28,7 @@ def chat(request: ChatRequest, caller_id: str = Depends(require_api_key)) -> Cha
 
 
 @router.post("/stream")
-def chat_stream(request: ChatRequest, _: str = Depends(require_api_key)) -> StreamingResponse:
+def chat_stream(request: ChatRequest, caller_id: str = Depends(require_api_key)) -> StreamingResponse:
     """SSE 流式对话接口。
 
     SSE 格式要求每条消息形如：
@@ -38,13 +38,15 @@ def chat_stream(request: ChatRequest, _: str = Depends(require_api_key)) -> Stre
     """
 
     def event_generator():
-        for chunk in run_stream_chat(request):
-            # 用 JSON 包一层，避免 chunk 里出现换行等字符时破坏 SSE 格式。
-            payload = json.dumps({"delta": chunk}, ensure_ascii=False)
-            yield f"data: {payload}\n\n"
+        for event in run_stream_chat(request, caller_id=caller_id):
+            event_name = str(event.get("event", "delta"))
+            if event_name == "done":
+                payload = json.dumps({key: value for key, value in event.items() if key != "event"}, ensure_ascii=False)
+                yield f"event: done\ndata: {payload}\n\n"
+                continue
 
-        # 显式发送结束事件，方便前端判断生成已完成。
-        yield "event: done\ndata: {}\n\n"
+            payload = json.dumps({"delta": event.get("delta", "")}, ensure_ascii=False)
+            yield f"data: {payload}\n\n"
 
     return StreamingResponse(
         event_generator(),

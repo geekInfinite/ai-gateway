@@ -15,7 +15,7 @@ from __future__ import annotations
 import os
 import json
 from functools import lru_cache
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Literal
 
 from dotenv import load_dotenv
 from pydantic import BaseModel, Field
@@ -39,6 +39,10 @@ class AppSettings(BaseModel):
         description="允许访问受保护接口的 API Key；为空表示开发阶段关闭鉴权",
     )
     rate_limit_per_minute: int = Field(default=60, description="每个调用方每分钟最多请求次数")
+    chat_response_mode: Literal["complete", "stream"] = Field(
+        default="complete",
+        description="前端聊天默认响应模式：complete 一次性返回，stream 使用 SSE 流式返回",
+    )
     request_log_path: str = Field(default="logs/requests.jsonl", description="模型请求日志文件")
     database_url: str = Field(
         default="sqlite:///./data/ai_agent.db",
@@ -94,6 +98,7 @@ def get_settings() -> AppSettings:
             if item.strip()
         ],
         rate_limit_per_minute=int(os.getenv("RATE_LIMIT_PER_MINUTE", "60")),
+        chat_response_mode=os.getenv("CHAT_RESPONSE_MODE", "complete").strip().lower(),
         request_log_path=os.getenv("REQUEST_LOG_PATH", "logs/requests.jsonl"),
         database_url=os.getenv("DATABASE_URL", "sqlite:///./data/ai_agent.db"),
         max_history_messages=int(os.getenv("MAX_HISTORY_MESSAGES", "20")),

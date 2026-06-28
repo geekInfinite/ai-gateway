@@ -36,6 +36,15 @@ class HealthResponse(BaseModel):
     timestamp: datetime = Field(..., description="服务端当前 UTC 时间")
 
 
+class AppConfigResponse(BaseModel):
+    """前端启动配置。"""
+
+    chat_response_mode: Literal["complete", "stream"] = Field(
+        ...,
+        description="前端聊天默认响应模式",
+    )
+
+
 class ChatMessage(BaseModel):
     """一条历史对话消息。
 

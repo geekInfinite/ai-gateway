@@ -50,8 +50,21 @@ class InMemoryRateLimitMiddleware:
         request = Request(scope, receive=receive)
         settings = get_settings()
 
-        # 文档和健康检查不做限流，避免开发时影响调试。
+        # Read-only requests do not spend model quota; keep the UI refresh path unthrottled.
+        if request.method in {"GET", "HEAD", "OPTIONS"}:
+            await self.app(scope, receive, send)
+            return
+
+        # Allow local development to disable rate limiting with RATE_LIMIT_PER_MINUTE=0.
+        if settings.rate_limit_per_minute <= 0:
+            await self.app(scope, receive, send)
+            return
+
+        # Skip docs, health checks, and frontend assets so local debugging stays smooth.
         if request.url.path in {settings.docs_url, settings.redoc_url, "/openapi.json"}:
+            await self.app(scope, receive, send)
+            return
+        if request.url.path in {"/", "/favicon.ico"} or request.url.path.startswith("/static/"):
             await self.app(scope, receive, send)
             return
         if request.url.path.endswith("/health"):

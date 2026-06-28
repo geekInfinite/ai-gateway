@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>AI Gateway Chat</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+          <button class="new-chat-button" id="newChatButton" type="button" title="新建会话">
+            <span class="icon">+</span>
+            <span>新建会话</span>
+          </button>
+        </div>
+
+        <div class="conversation-list" id="conversationList" aria-label="会话记录"></div>
+
+        <div class="sidebar-footer">
+          <label class="field-label" for="apiKeyInput">API Key</label>
+          <input id="apiKeyInput" class="compact-input" type="password" placeholder="本地无鉴权可留空" autocomplete="off" />
+          <div class="settings-row">
+            <select id="providerSelect" class="compact-input" aria-label="模型供应商">
+              <option value="qwen">qwen</option>
+              <option value="openai">openai</option>
+              <option value="deepseek">deepseek</option>
+              <option value="custom">custom</option>
+            </select>
+            <select id="modelInput" class="compact-input" aria-label="模型"></select>
+          </div>
+        </div>
+      </aside>
+
+      <main class="chat-panel">
+        <header class="topbar">
+          <button class="sidebar-toggle" id="sidebarToggle" type="button" title="显示或隐藏会话列表">☰</button>
+          <div class="title-block">
+            <h1 id="chatTitle">新会话</h1>
+            <p id="chatMeta">AI Gateway</p>
+          </div>
+        </header>
+
+        <section class="messages" id="messages" aria-live="polite"></section>
+
+        <footer class="composer-wrap">
+          <form class="composer" id="chatForm">
+            <textarea id="messageInput" rows="1" placeholder="给 AI Gateway 发送消息" autocomplete="off"></textarea>
+            <button id="sendButton" class="send-button" type="submit" title="发送">
+              <span>↑</span>
+            </button>
+          </form>
+          <p class="status-line" id="statusLine">Enter 发送，Shift + Enter 换行</p>
+        </footer>
+      </main>
+    </div>
+
+    <script src="/static/app.js"></script>
+  </body>
+</html>
